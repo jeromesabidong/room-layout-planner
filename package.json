@@ -1,0 +1,31 @@
+{
+  "name": "primary",
+  "version": "1.0.0",
+  "description": "A lightweight, top-view floor plan tool for answering one question: **\"Will my furniture actually fit and can I still walk around it?\"**",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "build:analytics": "esbuild js/analytics.js --bundle --format=iife --outfile=js/analytics.bundle.js",
+    "build": "npm run build:analytics",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeromesabidong/room-layout-planner.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/jeromesabidong/room-layout-planner/issues"
+  },
+  "homepage": "https://github.com/jeromesabidong/room-layout-planner#readme",
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
