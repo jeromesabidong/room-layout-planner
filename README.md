@@ -14,15 +14,9 @@ Open `index.html` in a browser. That's it. (Or serve the folder, e.g. `python3 -
 
 Your work is autosaved in the browser (localStorage). Use **Export JSON** to keep a copy or share it.
 
-### Setup for development
+### Analytics
 
-If you want to make changes to the analytics integration:
-
-1. Install dependencies: `npm install`
-2. Build the analytics bundle: `npm run build`
-3. The bundled analytics file will be generated at `js/analytics.bundle.js`
-
-The project now includes Vercel Web Analytics for usage tracking when deployed to Vercel.
+Vercel Web Analytics is loaded via a plain script tag in `index.html` (no build step). It only reports data when deployed on Vercel with Web Analytics enabled in the project settings.
 
 ## Features
 
