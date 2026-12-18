@@ -14,9 +14,9 @@ Open `index.html` in a browser. That's it. (Or serve the folder, e.g. `python3 -
 
 Your work is autosaved in the browser (localStorage). Use **Export JSON** to keep a copy or share it.
 
-### Analytics
+### Analytics & Speed Insights
 
-Vercel Web Analytics is loaded via a plain script tag in `index.html` (no build step). It only reports data when deployed on Vercel with Web Analytics enabled in the project settings.
+Vercel Web Analytics and Speed Insights are loaded via a plain script tag in `index.html` (no build step). It only reports data when deployed on Vercel with Web Analytics enabled in the project settings.
 
 ## Features
 
