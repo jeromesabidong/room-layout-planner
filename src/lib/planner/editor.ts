@@ -1,9 +1,22 @@
-/* UI, tools and interaction. */
-(function () {
+// @ts-nocheck -- engine ported from the original vanilla app; typing the interaction code is follow-up work
+/* Canvas editor: tools, pointer/keyboard interaction and layout operations.
+ * Framework-agnostic: the React UI talks to it through the returned API and `ui` snapshot. */
+import { Geo } from './geometry';
+import { Walk } from './walkpath';
+import { Render } from './render';
+import * as Collide from './collision';
+import { State } from './state';
+import type { SelObj, Selection, Tool } from './types';
+
+export const FT = 0.3048;
+export const HEAT_ALPHA = 0.62, NOGO_ALPHA = 110 / 255, FLOOR = [251, 250, 246];
+
+export interface UiSnapshot { tool: Tool; sel: Selection; multi: NonNullable<Selection>[]; measure: boolean; status: string; scale: number }
+
+export function createEditor(svg: SVGSVGElement) {
   const { doc, prefs } = State;
-  const $ = (s) => document.querySelector(s);
-  const svg = $('#canvas');
-  const FT = 0.3048;
+  const ac = new AbortController();
+  const listen = (t, type, fn, opts = {}) => t.addEventListener(type, fn, { ...opts, signal: ac.signal });
 
   // ---------- units ----------
   const isM = () => prefs.units === 'm';
@@ -11,13 +24,12 @@
   const fromDisp = (v) => (isM() ? v : v * FT);
   const fmt = (v) => toDisp(v).toFixed(2) + (isM() ? ' m' : ' ft');
   const fmtArea = (a) => areaDisp(a).toFixed(2) + (isM() ? ' m²' : ' ft²');
-  const num = (v) => +toDisp(v).toFixed(2);
   const areaDisp = (a) => (isM() ? a : a / (FT * FT));
   const areaFrom = (a) => (isM() ? a : a * FT * FT);
 
   // ---------- view / interaction state ----------
-  let tool = 'select';
-  let sel = null; // {k:'item'|'wall'|'door', id}
+  let tool: Tool = 'select';
+  let sel: Selection = null;
   let view = { x: 40, y: 40, s: 40 };
   let drag = null;
   let wallStart = null;
@@ -26,31 +38,17 @@
   let preview = null;
   let spaceDown = false;
   let measure = false; // measuring mode: layout locked, only rulers editable
+  let status = '';
+  let multi: NonNullable<Selection>[] = []; // area-selection (items + rulers)
+  let marquee = null; // {a,b} while dragging an area-select box
 
-  const CATALOG = [
-    { name: 'TV table', w: 0.3, h: 1.2, color: '#c8b6a6' },
-    { name: 'Sofa', w: 0.85, h: 1.2, color: '#e3c9a8' },
-    { name: 'Bed', w: 1.2, h: 2.0, color: '#c9d6f0' },
-    { name: 'Desk', w: 0.7, h: 1.0, color: '#d9c7a3' },
-    { name: 'Closet', w: 0.6, h: 0.81, color: '#c8b6a6' },
-    { name: 'Sofa (small)', w: 0.6, h: 1.0, color: '#e3c9a8' },
-    { name: 'Table', w: 0.52, h: 0.9, shape: 'pill', color: '#d9c7a3' },
-    { name: 'Toilet', w: 0.38, h: 0.7, shape: 'toilet', color: '#e8f1f4' },
-    { name: 'Washing machine', w: 0.6, h: 0.55, color: '#dfe6ee' },
-    { name: 'Divider (straight)', w: 1.06, h: 0.04, color: '#6f7f8a' },
-    { name: 'Divider (rectangle)', w: 1.06, h: 0.4, color: '#cfd8dc' },
-    { name: 'Divider (zig-zag)', w: 1.06, h: 0.12, shape: 'zigzag', color: '#6f7f8a' },
-    { name: 'Rectangle (custom)', w: 1.2, h: 0.8, shape: 'box', color: '#e6e0d4' },
-    { name: 'L-shape (custom)', w: 1.8, h: 1.4, shape: 'L', arm: 0.6, arm2: 0.6, color: '#d8cfe6' },
-  ];
-
-  const HINTS = {
-    select: 'Drag items, walls, doors, red corners, or a perimeter edge to stretch it (other side follows if aspect or area is locked). Drag a "+" dot (edge middle) or double-click an edge/wall to add a corner; double-click a corner/joint to remove it. Drag empty space to pan.',
-    wall: 'Click to start a wall, click again to place it (chains). Right-click / Esc to finish. Shift = straight.',
-    ruler: 'Click two points to add a measurement. Snaps to corners, walls and edges; Shift = straight. Esc cancels; select a ruler to move or delete it.',
-    door: 'Click on a wall or perimeter edge to place a door. Then F flips the swing (in/out), H flips the hinge side.',
-  };
-
+  let ui: UiSnapshot = { tool, sel, multi, measure, status, scale: view.s };
+  const uiSubs = new Set<() => void>();
+  function syncUi() {
+    if (ui.tool === tool && ui.sel === sel && ui.multi === multi && ui.measure === measure && ui.status === status && ui.scale === view.s) return;
+    ui = { tool, sel, multi, measure, status, scale: view.s };
+    uiSubs.forEach((f) => f());
+  }
   // ---------- helpers ----------
   const world = (e) => {
     const r = svg.getBoundingClientRect();
@@ -166,8 +164,7 @@
     const sc = (p) => ({ x: ax + (p.x - ax) * sx, y: ay + (p.y - ay) * sy });
     doc.perimeter = doc.perimeter.map(sc);
     doc.walls.forEach((w) => { w.a = sc(w.a); w.b = sc(w.b); });
-    doc.items.forEach((it) => { const q = sc(it); it.x = q.x; it.y = q.y; });
-    (doc.rulers || []).forEach((r) => { r.a = sc(r.a); r.b = sc(r.b); });
+    // furniture and rulers stay where they are: only the room (and its interior walls) is resized
   }
 
   // Drag a perimeter edge. Edges on the bounding box resize width/depth (the other
@@ -225,13 +222,11 @@
     State.notify();
   }
 
-  function generate() {
-    const area = areaFrom(parseFloat($('#areaIn').value));
-    const ratio = parseFloat($('#ratioIn').value);
+  function generate(shape: string, dispArea: number, ratio: number) {
+    const area = areaFrom(dispArea);
     if (!(area > 0) || !(ratio > 0)) return;
-    if ((doc.walls.length || doc.doors.length) && !confirm('Generating a new perimeter removes existing walls and doors (items are kept). Continue?')) return;
     State.checkpoint();
-    doc.perimeter = Geo.generate($('#shapeIn').value, area, ratio);
+    doc.perimeter = Geo.generate(shape, area, ratio);
     doc.walls = [];
     doc.doors = [];
     sel = null;
@@ -346,6 +341,7 @@
       x: Math.round(cx / st) * st, y: Math.round(cy / st) * st, w: c.w, h: c.h, rot: 0, color: c.color,
       ...(c.shape === 'L' ? { arm: c.arm, arm2: c.arm2 || c.arm, mirror: false } : {}),
     };
+    Collide.placeFree(it, doc.items);
     doc.items.push(it);
     sel = { k: 'item', id: it.id };
     setTool('select');
@@ -353,6 +349,15 @@
   }
 
   function deleteSel() {
+    if (multi.length) {
+      State.checkpoint();
+      const has = (k, id) => multi.some((m) => m.k === k && m.id === id);
+      doc.items = doc.items.filter((x) => !has('item', x.id));
+      doc.rulers = doc.rulers.filter((x) => !has('ruler', x.id));
+      multi = [];
+      State.notify();
+      return;
+    }
     const o = getSel();
     if (!o) return;
     State.checkpoint();
@@ -373,6 +378,7 @@
     if (!o) return;
     State.checkpoint();
     const c = { ...o, id: State.id('i'), x: o.x + 0.3, y: o.y + 0.3 };
+    Collide.placeFree(c, doc.items);
     doc.items.push(c);
     sel = { k: 'item', id: c.id };
     State.notify();
@@ -391,7 +397,6 @@
   }
 
   // ---------- walkpath heat map ----------
-  const HEAT_ALPHA = 0.62, NOGO_ALPHA = 110 / 255, FLOOR = [251, 250, 246];
   const tolK = () => 1 / (prefs.walkTol || 1); // stricter tolerance = thresholds scaled up
   let rev = 0, compCache = { rev: -1, v: null }, heatCache = { key: '', v: null };
 
@@ -420,33 +425,8 @@
         v = { href: cv.toDataURL(), x: r.x, y: r.y, w: r.w, h: r.h, stats: Walk.stats(r, k) };
       }
       heatCache = { key, v };
-      updateLegend();
     }
     return heatCache.v;
-  }
-
-  // Legend swatches are blended over the floor exactly as the map is, so the colours match.
-  const blend = (c, a) => `rgb(${c.map((v, i) => Math.round(v * a + FLOOR[i] * (1 - a)))})`;
-
-  function updateLegend() {
-    const el = $('#walkLegend');
-    $('#walkTol').classList.toggle('on', !!prefs.walk);
-    el.classList.toggle('on', !!prefs.walk);
-    if (!prefs.walk) return;
-    const k = tolK();
-    const tol = prefs.walkTol || 1;
-    $('#walkTolVal').textContent = tol === 1 ? '(default)' : tol < 1 ? `(stricter ×${(1 / tol).toFixed(2)})` : `(more lenient ×${tol.toFixed(2)})`;
-    const st = heatCache.v ? heatCache.v.stats : null;
-    const edge = (i) => fmt(Walk.BANDS[i].max * k).replace(/ m$/, '').replace(/ ft$/, '');
-    const unit = isM() ? 'm' : 'ft';
-    const sub = Walk.BANDS.map((b, i) =>
-      i === 0 ? `< ${edge(0)} ${unit}` : i === Walk.BANDS.length - 1 ? `≥ ${edge(i - 1)} ${unit}` : `${edge(i - 1)} – ${edge(i)} ${unit}`);
-    const sw = Walk.BANDS.map((b, i) => (i === 0 ? blend(Walk.BLOCKED, HEAT_ALPHA * NOGO_ALPHA) : blend(Walk.color(Walk.MIDS[i]), HEAT_ALPHA)));
-    const lo = Walk.STOPS[0][0], hi = Walk.STOPS[Walk.STOPS.length - 1][0];
-    const grad = Walk.STOPS.map(([w, c]) => `${blend(c, HEAT_ALPHA)} ${Math.round(((w - lo) / (hi - lo)) * 100)}%`).join(', ');
-    el.innerHTML = `<div class="bar" style="background:linear-gradient(90deg, ${grad})"></div>` +
-      Walk.BANDS.map((b, i) => `<div class="lg"><span class="sw2" style="background:${sw[i]}"></span><span>${i === 0 ? 'No-go' : b.label} <small>${sub[i]}</small></span><small>${st ? Math.round(st[i] * 100) + '%' : ''}</small></div>`).join('') +
-      '<p class="hint" style="margin-top:4px">% = share of open floor (excluding furniture). Widths are clear widths between obstacles.</p>';
   }
 
   // ---------- drawing ----------
@@ -464,18 +444,78 @@
     if (showFine) h += gr('gf');
     if (showMinor) h += gr('gm');
     h += gr('gM');
-    h += Render.scene(doc, { s: view.s, ui: true, sel, fmt, fmtArea, preview, rpreview, heat: heatData() });
+    h += Render.scene(doc, { s: view.s, ui: true, sel, multi, marquee, fmt, fmtArea, preview, rpreview, heat: heatData() });
     h += '</g>';
     svg.innerHTML = h;
-    svg.classList.toggle('draw', tool !== 'select');
-    svg.classList.toggle('pan', spaceDown);
+    svg.classList.toggle('draw', tool !== 'select' && tool !== 'move');
+    svg.classList.toggle('pan', spaceDown || tool === 'move');
     svg.classList.toggle('locked', measure);
+    syncUi();
   }
 
-  function setStatus(text) { if (!measure) $('#status').textContent = text; }
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function notice(msg: string) {
+    if (measure) return;
+    status = msg; syncUi();
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { if (status === msg) { status = ''; syncUi(); } }, 2000);
+  }
+  const BLOCKED = "Blocked: furniture can't overlap";
+  // Run an edit on `it`; undo it if it would make the item overlap something new.
+  function guardEdit(it, edit) {
+    const before = { ...it };
+    edit();
+    if (Collide.noNewOverlap(it, before, doc.items)) return true;
+    Object.assign(it, before);
+    return false;
+  }
 
-  // ---------- pointer interaction ----------
-  svg.addEventListener('pointerdown', (e) => {
+  function finishMarquee(m) {
+    const x0 = Math.min(m.a.x, m.b.x), x1 = Math.max(m.a.x, m.b.x), y0 = Math.min(m.a.y, m.b.y), y1 = Math.max(m.a.y, m.b.y);
+    const inside = (q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1;
+    const picked = [];
+    if (!measure) doc.items.forEach((it) => { if (Walk.itemParts(it).every((poly) => poly.every(inside))) picked.push({ k: 'item', id: it.id }); });
+    doc.rulers.forEach((r) => { if (inside(r.a) && inside(r.b)) picked.push({ k: 'ruler', id: r.id }); });
+    multi = picked; sel = null;
+    notice(picked.length ? `${picked.length} selected` : 'Nothing inside the box');
+  }
+
+  // Move every area-selected item/ruler together; furniture slides around unselected furniture instead of overlapping it.
+  function moveGroup(d, p) {
+    const st = prefs.snap || 0;
+    let dx = p.x - d.p0.x, dy = p.y - d.p0.y;
+    if (st) { dx = Math.round(dx / st) * st; dy = Math.round(dy / st) * st; }
+    const ids = new Set(d.items.map((o) => o.id));
+    const moved = d.items.map((o) => doc.items.find((x) => x.id === o.id));
+    const others = doc.items.filter((x) => !ids.has(x.id));
+    const apply = (ax, ay) => {
+      d.items.forEach((o, i) => { moved[i].x = o.x + ax; moved[i].y = o.y + ay; });
+      d.rulers.forEach((o) => {
+        const r = doc.rulers.find((x) => x.id === o.id);
+        r.a = { x: o.a.x + ax, y: o.a.y + ay }; r.b = { x: o.b.x + ax, y: o.b.y + ay };
+      });
+    };
+    const free = () => moved.every((it) => !Collide.overlaps(it, others));
+    let cx = d.ax, cy = d.ay;
+    const n = Math.min(400, Math.ceil(Math.hypot(dx - cx, dy - cy) / 0.04) + 2);
+    for (let i = 0; i < n; i++) {
+      const rx = dx - cx, ry = dy - cy, dist = Math.hypot(rx, ry);
+      if (dist < 1e-6) break;
+      const m = Math.min(0.04, dist) / dist, sx = rx * m, sy = ry * m;
+      let ok = false;
+      for (const [tx, ty] of [[sx, sy], [sx, 0], [0, sy]]) {
+        apply(cx + tx, cy + ty);
+        if (free()) { cx += tx; cy += ty; ok = true; break; }
+      }
+      if (!ok) break;
+    }
+    d.ax = cx; d.ay = cy;
+    apply(cx, cy);
+  }
+
+  function setStatus(text: string) { if (!measure) { status = text; syncUi(); } }
+
+  listen(svg, 'pointerdown', (e) => {
     const p = world(e);
     if (e.button === 1 || (e.button === 0 && spaceDown)) {
       drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
@@ -485,6 +525,12 @@
     }
     if (e.button !== 0) return;
 
+    if (tool === 'move') { // hand tool: only ever pans
+      drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+      svg.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     if (tool === 'wall') {
       const q = snapPoint(p, wallStart, e.shiftKey, true);
       if (!wallStart) wallStart = q;
@@ -535,7 +581,16 @@
     // select tool
     const el = e.target.closest ? e.target.closest('[data-k]') : null;
     const k = el && el.dataset.k;
-    if (k === 'handle') {
+    const inMulti = (k === 'item' || k === 'ruler') && multi.some((m) => m.k === k && m.id === el.dataset.id);
+    if (!inMulti && multi.length) multi = [];
+    if (inMulti) {
+      sel = null;
+      drag = {
+        type: 'group', p0: p, ax: 0, ay: 0,
+        items: multi.filter((m) => m.k === 'item').map((m) => { const it = doc.items.find((x) => x.id === m.id); return { id: it.id, x: it.x, y: it.y }; }),
+        rulers: multi.filter((m) => m.k === 'ruler').map((m) => { const r = doc.rulers.find((x) => x.id === m.id); return { id: r.id, a: { ...r.a }, b: { ...r.b } }; }),
+      };
+    } else if (k === 'handle') {
       const it = doc.items.find((x) => x.id === sel.id);
       drag = { type: el.dataset.h, id: it.id, e: +el.dataset.e };
     } else if (k === 'vertex') {
@@ -569,16 +624,16 @@
       sel = { k: 'item', id: el.dataset.id };
       const it = getSel();
       drag = { type: 'item', id: it.id, dx: p.x - it.x, dy: p.y - it.y };
-    } else {
+    } else { // empty space: start a highlight box
       sel = null;
-      drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+      marquee = { a: p, b: p };
+      drag = { type: 'marquee', a: p, sx: e.clientX, sy: e.clientY };
     }
     svg.setPointerCapture(e.pointerId);
     draw();
-    updateInspector(true);
   });
 
-  svg.addEventListener('pointermove', (e) => {
+  listen(svg, 'pointermove', (e) => {
     const p = world(e);
     setStatus(`${fmt(p.x)}, ${fmt(p.y)}`);
     if (!drag) {
@@ -598,9 +653,14 @@
       draw();
       return;
     }
+    if (drag.type === 'marquee') { marquee = { a: drag.a, b: p }; draw(); return; }
     if (!drag.cp) { State.checkpoint(); drag.cp = true; }
+    const guarded = ['rotate', 'ledge', 'resize'].includes(drag.type) ? doc.items.find((x) => x.id === drag.id) : null;
+    const guardBefore = guarded ? { ...guarded } : null;
     const q = snapPoint(p, null, false);
-    if (drag.type === 'pedge') {
+    if (drag.type === 'group') {
+      moveGroup(drag, p);
+    } else if (drag.type === 'pedge') {
       moveEdgeDrag(drag, p);
     } else if (drag.type === 'vertex') {
       doc.perimeter[drag.i] = { x: q.x, y: q.y };
@@ -640,8 +700,12 @@
       const st = prefs.snap || 0;
       let x = p.x - drag.dx, y = p.y - drag.dy;
       if (st) { x = Math.round(x / st) * st; y = Math.round(y / st) * st; }
+      const px = it.x, py = it.y;
       it.x = x; it.y = y;
       if (!e.altKey) snapItemToWalls(it); // hold Alt to place freely
+      const tx = it.x, ty = it.y;
+      it.x = px; it.y = py;
+      Collide.moveToward(it, tx, ty, doc.items); // slides along other furniture instead of overlapping
     } else if (drag.type === 'rotate') {
       const it = doc.items.find((x) => x.id === drag.id);
       let a = (Math.atan2(p.y - it.y, p.x - it.x) * 180) / Math.PI + 90;
@@ -692,20 +756,31 @@
       it.y += cx * s2 + cy * c2;
       it.w = nw; it.h = nh;
     }
+    if (guarded && !Collide.noNewOverlap(guarded, guardBefore, doc.items)) Object.assign(guarded, guardBefore); // stop at the obstacle
     State.notify();
   });
 
-  const endDrag = () => { drag = null; updateInspector(true); };
-  svg.addEventListener('pointerup', endDrag);
-  svg.addEventListener('pointercancel', endDrag);
+  const endDrag = (e) => {
+    if (drag && drag.type === 'marquee') {
+      const moved = e && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) >= 4;
+      const m = marquee;
+      marquee = null; drag = null;
+      if (moved && m) finishMarquee(m);
+      setTool('select');
+      return;
+    }
+    drag = null; syncUi();
+  };
+  listen(svg, 'pointerup', endDrag);
+  listen(svg, 'pointercancel', endDrag);
 
-  svg.addEventListener('contextmenu', (e) => {
+  listen(svg, 'contextmenu', (e) => {
     e.preventDefault();
     if (tool === 'wall') { wallStart = null; preview = null; draw(); }
     if (tool === 'ruler') { rulerStart = null; rpreview = null; draw(); }
   });
 
-  svg.addEventListener('dblclick', (e) => {
+  listen(svg, 'dblclick', (e) => {
     if (tool !== 'select' || measure) return;
     // Hit-test by geometry: pointer capture retargets the event to the svg itself.
     const p = world(e);
@@ -731,7 +806,16 @@
     if (best && best.t > 0.02 && best.t < 0.98) insertVertex(best.i, best.t);
   });
 
-  svg.addEventListener('wheel', (e) => {
+  listen(svg, 'dblclick', (e) => {
+    const el = !measure && e.target.closest('[data-k="door"]');
+    if (!el) return;
+    const d = doc.doors.find((x) => x.id === el.dataset.id);
+    State.checkpoint();
+    d.swing = -d.swing;
+    State.notify();
+  });
+
+  listen(svg, 'wheel', (e) => {
     e.preventDefault();
     const r = svg.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -745,16 +829,18 @@
   }, { passive: false });
 
   // ---------- keyboard ----------
-  window.addEventListener('keydown', (e) => {
-    const tag = e.target.tagName;
-    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (document.querySelector('[role="dialog"]')) return;
+    const tag = (e.target as HTMLElement).tagName;
+    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target as HTMLElement).isContentEditable;
     if (e.code === 'Space' && !typing) { spaceDown = true; svg.classList.add('pan'); e.preventDefault(); return; }
     if (typing) return;
     const mod = e.ctrlKey || e.metaKey;
     if (measure) { // layout is locked: only ruler edits and tool switching are allowed
       const k = e.key.toLowerCase();
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (sel && sel.k === 'ruler') deleteSel(); return; }
-      if (e.key === 'Escape') { rulerStart = null; rpreview = null; setTool('select'); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (multi.length || (sel && sel.k === 'ruler')) deleteSel(); return; }
+      if (e.key === 'Escape') { rulerStart = null; rpreview = null; multi = []; setTool('select'); return; }
+      if (!mod && k === 'h') setTool('move');
       if (!mod && k === 'v') setTool('select');
       if (!mod && k === 'm') setTool('ruler');
       return;
@@ -763,11 +849,11 @@
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); State.redo(); return; }
     if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
-    if (e.key === 'Escape') { wallStart = null; preview = null; rulerStart = null; rpreview = null; setTool('select'); return; }
+    if (e.key === 'Escape') { wallStart = null; preview = null; rulerStart = null; rpreview = null; multi = []; setTool('select'); return; }
     if (e.key.toLowerCase() === 'r' && sel && sel.k === 'item') {
       const it = getSel();
       State.checkpoint();
-      it.rot = (it.rot + (e.shiftKey ? -15 : 15) + 360) % 360;
+      if (!guardEdit(it, () => { it.rot = (it.rot + (e.shiftKey ? -15 : 15) + 360) % 360; })) notice(BLOCKED);
       State.notify();
       return;
     }
@@ -780,69 +866,46 @@
     }
     if (!mod) {
       if (e.key.toLowerCase() === 'v') setTool('select');
+      if (e.key.toLowerCase() === 'h') setTool('move');
       if (e.key.toLowerCase() === 'w') setTool('wall');
       if (e.key.toLowerCase() === 'd') setTool('door');
       if (e.key.toLowerCase() === 'm') setTool('ruler');
     }
-  });
-  window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; svg.classList.remove('pan'); } });
+  };
+  listen(window, 'keydown', onKeyDown);
+  listen(window, 'keyup', (e) => { if (e.code === 'Space') { spaceDown = false; if (tool !== 'move') svg.classList.remove('pan'); } });
 
-  // ---------- panel ----------
-  function setTool(t) {
-    if (measure && t !== 'select' && t !== 'ruler') return;
+  // ---------- tool / mode ----------
+  function setTool(t: Tool) {
+    if (measure && t !== 'select' && t !== 'ruler' && t !== 'move') return;
     tool = t;
+    marquee = null;
+    if (t !== 'select' && multi.length) multi = [];
     wallStart = null; preview = null; rulerStart = null; rpreview = null;
-    document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
-    $('#toolHint').textContent = HINTS[t];
     draw();
   }
-  document.querySelectorAll('.tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
-  function itemPreview(c) {
-    const maxW = 110, maxH = 46;
-    const tall = c.h > c.w; // draw the long side horizontally
-    const pw = tall ? c.h : c.w, ph = tall ? c.w : c.h;
-    const sc = Math.min(maxW / pw, maxH / ph, 60);
-    const pad = 4 / sc;
-    const it = { id: 'pv', label: '', shape: c.shape || 'rect', x: 0, y: 0, w: c.w, h: c.h, rot: tall ? 90 : 0, color: c.color, arm: c.arm, arm2: c.arm2 || c.arm, mirror: false };
-    const inner = Render.scene({ perimeter: [], walls: [], doors: [], items: [it] }, { s: sc, ui: false });
-    const w = pw + 2 * pad, h = ph + 2 * pad;
-    // scene() emits a <mask> with a fixed id; harmless here, so strip it to avoid duplicate ids
-    const body = inner.replace(/<mask[\s\S]*?<\/mask>/, '');
-    return `<svg class="pv" xmlns="http://www.w3.org/2000/svg" viewBox="${-w / 2} ${-h / 2} ${w} ${h}" width="${Math.round(w * sc)}" height="${Math.round(h * sc)}">${body}</svg>`;
+  function setMeasure(on: boolean) {
+    measure = on;
+    if (on) {
+      if (sel && sel.k !== 'ruler') sel = null;
+      drag = null;
+      multi = multi.filter((m) => m.k === 'ruler');
+      if (tool !== 'select' && tool !== 'ruler' && tool !== 'move') setTool('select');
+      status = 'Measuring mode: layout locked, only rulers can be added or moved';
+    } else {
+      status = '';
+      setTool('select');
+    }
+    draw();
   }
 
-  function buildPalette() {
-    $('#palette').innerHTML = CATALOG.map((c, i) =>
-      `<button data-i="${i}"><span class="pvbox">${itemPreview(c)}</span>${c.name}<small>${num(c.w)} × ${num(c.h)}</small></button>`).join('');
-  }
-  $('#palette').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b) addItem(CATALOG[+b.dataset.i]);
-  });
-
-  function updatePerimeterPanel() {
-    const bb = Geo.bbox(doc.perimeter);
-    const has = doc.perimeter.length >= 3;
-    $('#widthIn').value = has ? num(bb.w) : '';
-    $('#depthIn').value = has ? num(bb.h) : '';
-    $('#totalAreaIn').value = has ? +areaDisp(Geo.area(doc.perimeter)).toFixed(2) : '';
-    if (has && document.activeElement !== $('#areaIn')) $('#areaIn').value = +areaDisp(Geo.area(doc.perimeter)).toFixed(2);
-    $('#lockIn').checked = prefs.ratioLocked && !prefs.areaLocked;
-    $('#areaLockIn').checked = !!prefs.areaLocked;
-    $('#totalAreaIn').disabled = !!prefs.areaLocked;
-    $('#unitsIn').value = prefs.units;
-    $('#walkIn').checked = !!prefs.walk;
-    $('#walkTolIn').value = prefs.walkTol || 1;
-    $('#snapIn').value = String(prefs.snap);
-    document.querySelectorAll('.areaUnit').forEach((s) => { s.textContent = isM() ? 'm²' : 'ft²'; });
-  }
-
-  function dimChange(which) {
+  // ---------- panel-facing operations ----------
+  function dimChange(which: 'w' | 'd', dispValue: number) {
     const bb = Geo.bbox(doc.perimeter);
     if (doc.perimeter.length < 3 || !bb.w || !bb.h) return;
-    const v = fromDisp(parseFloat($(which === 'w' ? '#widthIn' : '#depthIn').value));
-    if (!(v > 0.1)) { updatePerimeterPanel(); return; }
+    const v = fromDisp(dispValue);
+    if (!(v > 0.1)) { State.notify(); return; }
     State.checkpoint();
     const f = v / (which === 'w' ? bb.w : bb.h);
     if (prefs.areaLocked) which === 'w' ? applyScale(f, 1 / f) : applyScale(1 / f, f);
@@ -850,75 +913,26 @@
     else which === 'w' ? applyScale(f, 1) : applyScale(1, f);
     State.notify();
   }
-  $('#widthIn').addEventListener('change', () => dimChange('w'));
-  $('#depthIn').addEventListener('change', () => dimChange('d'));
-  $('#totalAreaIn').addEventListener('change', () => {
-    const target = areaFrom(parseFloat($('#totalAreaIn').value));
+  function setTotalArea(dispValue: number) {
+    const target = areaFrom(dispValue);
     const cur = Geo.area(doc.perimeter);
-    if (!(target > 0.5) || !cur) { updatePerimeterPanel(); return; }
+    if (!(target > 0.5) || !cur) { State.notify(); return; }
     State.checkpoint();
     const f = Math.sqrt(target / cur);
     applyScale(f, f);
     State.notify();
-  });
-  $('#lockIn').addEventListener('change', (e) => { prefs.ratioLocked = e.target.checked; if (e.target.checked) prefs.areaLocked = false; State.notify(); });
-  $('#areaLockIn').addEventListener('change', (e) => { prefs.areaLocked = e.target.checked; State.notify(); });
-  $('#generateBtn').addEventListener('click', generate);
-  $('#flipH').addEventListener('click', () => flip('h'));
-  $('#flipV').addEventListener('click', () => flip('v'));
-  $('#walkTolIn').addEventListener('input', (e) => { prefs.walkTol = parseFloat(e.target.value); State.notify(); updateLegend(); });
-  $('#walkIn').addEventListener('change', (e) => { prefs.walk = e.target.checked; State.notify(); updateLegend(); });
-  $('#unitsIn').addEventListener('change', (e) => {
-    prefs.units = e.target.value;
-    $('#areaIn').value = +areaDisp(areaFrom(parseFloat($('#areaIn').value) || 100)).toFixed(1);
-    buildPalette();
-    State.notify();
-  });
-  $('#snapIn').addEventListener('change', (e) => { prefs.snap = parseFloat(e.target.value); State.notify(); });
-  $('#undoBtn').addEventListener('click', () => State.undo());
-  $('#redoBtn').addEventListener('click', () => State.redo());
-  $('#fitBtn').addEventListener('click', fit);
-  $('#clearBtn').addEventListener('click', () => {
-    if (!confirm('Clear the whole layout?')) return;
+  }
+  function clearAll() {
     State.checkpoint();
     doc.perimeter = []; doc.walls = []; doc.doors = []; doc.items = []; doc.rulers = [];
     sel = null;
     State.notify();
-  });
-
-  // ---------- inspector ----------
-  const insp = $('#inspector');
-  function updateInspector(force) {
-    if (!force && insp.contains(document.activeElement)) return;
-    const o = getSel();
-    if (!o) { insp.innerHTML = '<p class="hint">Click an item, wall or door to edit it.</p>'; return; }
-    const L = (label, f, v) => `<label>${label}<input type="number" step="any" data-f="${f}" value="${v}"></label>`;
-    let h = '';
-    if (sel.k === 'item') {
-      h += `<div class="row"><label>Label<input type="text" data-f="label" value="${String(o.label || '').replace(/"/g, '&quot;')}"></label></div>`;
-      h += `<div class="row">${L('Width', 'w', num(o.w))}${L('Depth', 'h', num(o.h))}</div>`;
-      if (o.shape === 'L') h += `<div class="row">${L('Vertical arm', 'arm', num(o.arm))}${L('Horizontal arm', 'arm2', num(o.arm2 || o.arm))}</div><div class="row"><button data-a="mirror">Mirror</button></div>`;
-      h += `<div class="row">${L('Rotation °', 'rot', Math.round(o.rot))}<label>Color<input type="color" data-f="color" value="${o.color}"></label></div>`;
-      h += '<div class="row"><button data-a="rot">Rotate 90°</button><button data-a="dup">Duplicate</button><button data-a="del" class="danger">Delete</button></div>';
-    } else if (sel.k === 'wall') {
-      h += `<div class="row">${L('Thickness', 't', num(o.t))}<label>Length<input type="text" disabled value="${fmt(Geo.dist(o.a, o.b))}"></label></div>`;
-      h += '<div class="row"><button data-a="del" class="danger">Delete wall</button></div>';
-    } else if (sel.k === 'ruler') {
-      h += `<div class="row"><label>Distance<input type="text" disabled value="${fmt(Geo.dist(o.a, o.b))}"></label></div>`;
-      h += '<div class="row"><button data-a="del" class="danger">Delete ruler</button></div>';
-    } else {
-      const pre = [['Entrance', 1.0], ['Room', 0.9], ['Bathroom', 0.8], ['Utility/closet', 0.7]];
-      h += `<div class="row">${L('Door width', 'w', num(o.w))}<label>Preset<select data-f="w" data-preset="1"><option value="">Custom</option>${pre.map(([n, v]) => `<option value="${num(v)}"${Math.abs(o.w - v) < 1e-6 ? ' selected' : ''}>${n} (${num(v)})</option>`).join('')}</select></label></div>`;
-      h += '<div class="row"><button data-a="swing">Flip swing</button><button data-a="hinge">Flip hinge</button></div>';
-      h += '<div class="row"><button data-a="del" class="danger">Delete door</button></div>';
-    }
-    insp.innerHTML = h;
   }
-  insp.addEventListener('change', (e) => {
-    const f = e.target.dataset.f, o = getSel();
-    if (!f || !o || (e.target.dataset.preset && !e.target.value)) return;
+  function setField(f: string, v: string) {
+    const o = getSel();
+    if (!o) return;
     State.checkpoint();
-    const v = e.target.value;
+    const apply = () => {
     if (f === 'label') o.label = v;
     else if (f === 'color') o.color = v;
     else if (f === 'rot') o.rot = ((parseFloat(v) || 0) % 360 + 360) % 360;
@@ -931,49 +945,31 @@
         if (seg) o.t = Geo.clampDoorT(o.t, o.w, Geo.dist(seg.a, seg.b));
       }
     }
+    };
+    if (sel.k === 'item') { if (!guardEdit(o, apply)) notice(BLOCKED); } else apply();
     State.notify();
-    updateInspector(true);
-  });
-  insp.addEventListener('click', (e) => {
-    const a = e.target.dataset.a, o = getSel();
-    if (!a || !o) return;
+  }
+  function action(a: string) {
+    const o = getSel();
+    if (!o) return;
     if (a === 'del') { deleteSel(); return; }
     if (a === 'dup') { duplicateSel(); return; }
     State.checkpoint();
-    if (a === 'rot') o.rot = (o.rot + 90) % 360;
-    if (a === 'mirror') o.mirror = !o.mirror;
+    if (a === 'rot' && !guardEdit(o, () => { o.rot = (o.rot + 90) % 360; })) notice(BLOCKED);
+    if (a === 'mirror' && !guardEdit(o, () => { o.mirror = !o.mirror; })) notice(BLOCKED);
     if (a === 'swing') o.swing = -o.swing;
     if (a === 'hinge') o.hinge = o.hinge ? 0 : 1;
     State.notify();
-    updateInspector(true);
-  });
-  svg.addEventListener('dblclick', (e) => {
-    const el = !measure && e.target.closest('[data-k="door"]');
-    if (!el) return;
-    const d = doc.doors.find((x) => x.id === el.dataset.id);
-    State.checkpoint();
-    d.swing = -d.swing;
-    State.notify();
-  });
+  }
 
   // ---------- files ----------
-  function download(name, blob) {
+  function download(name: string, blob: Blob) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  $('#exportJson').addEventListener('click', () => download('layout.json', new Blob([State.exportJSON()], { type: 'application/json' })));
-  $('#importJson').addEventListener('click', () => $('#fileIn').click());
-  $('#fileIn').addEventListener('change', async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    try { State.importJSON(await f.text()); sel = null; buildPalette(); fit(); }
-    catch (err) { alert('Could not import: ' + err.message); }
-    e.target.value = '';
-  });
-
   function exportSvgString() {
     const pts = doc.perimeter.slice();
     doc.items.forEach((it) => { const r = Math.hypot(it.w, it.h) / 2; pts.push({ x: it.x - r, y: it.y - r }, { x: it.x + r, y: it.y + r }); });
@@ -984,11 +980,12 @@
     const inner = Render.scene(doc, { s: S, ui: false, fmt, fmtArea, heat: heatData() });
     return { w: w * S, h: h * S, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w * S}" height="${h * S}"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/>${inner}</svg>` };
   }
-  $('#exportSvg').addEventListener('click', () => {
+  const exportJson = () => download('layout.json', new Blob([State.exportJSON()], { type: 'application/json' }));
+  const exportSvg = () => {
     if (!doc.perimeter.length) return;
     download('layout.svg', new Blob([exportSvgString().svg], { type: 'image/svg+xml' }));
-  });
-  $('#exportPng').addEventListener('click', () => {
+  };
+  const exportPng = () => {
     if (!doc.perimeter.length) return;
     const e = exportSvgString();
     const img = new Image();
@@ -996,77 +993,55 @@
       const c = document.createElement('canvas');
       c.width = e.w; c.height = e.h;
       c.getContext('2d').drawImage(img, 0, 0);
-      c.toBlob((b) => download('layout.png', b), 'image/png');
+      c.toBlob((b) => b && download('layout.png', b), 'image/png');
     };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(e.svg);
-  });
-
-  // ---------- measuring mode ----------
-  function setMeasure(on) {
-    measure = on;
-    $('#measureIn').checked = on;
-    ['#secPerimeter', '#secItems'].forEach((q) => { $(q).inert = on; });
-    ['#undoBtn', '#redoBtn', '#clearBtn', '#importJson'].forEach((q) => { $(q).disabled = on; });
-    document.querySelectorAll('.tool').forEach((b) => { if (b.dataset.tool === 'wall' || b.dataset.tool === 'door') b.disabled = on; });
-    const st = $('#status');
-    st.classList.toggle('measuring', on);
-    if (on) {
-      if (sel && sel.k !== 'ruler') sel = null;
-      drag = null;
-      if (tool !== 'select' && tool !== 'ruler') setTool('select'); // wall/door are unavailable; otherwise keep the current tool
-      st.textContent = 'Measuring mode: layout locked, only rulers can be added or moved';
-    } else {
-      st.textContent = '';
-      setTool('select');
-    }
-    draw();
-    updateInspector(true);
+  };
+  async function importJson(file: File) {
+    State.importJSON(await file.text());
+    sel = null;
+    fit();
   }
-  $('#measureIn').addEventListener('change', (e) => setMeasure(e.target.checked));
 
-  // ---------- collapsible sidebar sections ----------
-  (function initCollapsible() {
-    const KEY = 'room-layout-planner:collapsed';
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* ignore */ }
-    document.querySelectorAll('#panel section').forEach((sec) => {
-      const h = sec.querySelector(':scope > h2');
-      if (!h) return;
-      const name = h.textContent.trim();
-      const apply = (c) => { sec.classList.toggle('collapsed', c); h.setAttribute('aria-expanded', String(!c)); };
-      h.tabIndex = 0;
-      h.setAttribute('role', 'button');
-      apply(!!saved[name]);
-      const toggle = () => {
-        const c = !sec.classList.contains('collapsed');
-        apply(c);
-        saved[name] = c;
-        try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ }
-      };
-      h.addEventListener('click', toggle);
-      h.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
-    });
-  })();
-
-  // ---------- init ----------
-  State.subscribe(() => {
+  // ---------- lifecycle ----------
+  const unsub = State.subscribe(() => {
     rev++;
     if (sel && !getSel()) sel = null;
+    if (multi.length) {
+      const alive = multi.filter((m) => (m.k === 'item' ? doc.items : doc.rulers).some((x) => x.id === m.id));
+      if (alive.length !== multi.length) multi = alive;
+    }
     draw();
-    updatePerimeterPanel();
-    updateInspector(false);
   });
-  window.addEventListener('resize', draw);
+  // redraw whenever the canvas changes size (window resize, sidebar toggled)
+  const ro = new ResizeObserver(() => draw());
+  ro.observe(svg);
 
-  const restored = State.load();
-  if (!restored) {
-    doc.perimeter = Geo.generate('rect', 100, 1.5);
-    State.notify();
+  /** Call after State.load(): seeds a default room when nothing was restored. */
+  function init(restored: boolean) {
+    if (!restored && !doc.perimeter.length) {
+      doc.perimeter = Geo.generate('rect', 100, 1.5);
+      State.notify();
+    }
+    setTool('select');
+    fit();
   }
-  $('#areaIn').value = +areaDisp(100).toFixed(1);
-  buildPalette();
-  setTool('select');
-  updatePerimeterPanel();
-  updateInspector(true);
-  fit();
-})();
+
+  // The listeners above/below are attached to `svg` and `window`; the owner calls destroy() on unmount.
+  function destroy() {
+    ac.abort();
+    ro.disconnect();
+    unsub();
+  }
+
+  return {
+    init, destroy, draw, fit, setTool, setMeasure, flip, generate, addItem, deleteSel, duplicateSel,
+    dimChange, setTotalArea, clearAll, setField, action, exportJson, exportSvg, exportPng, importJson,
+    getSel: () => getSel() as SelObj | null,
+    heatStats: () => (heatCache.v ? heatCache.v.stats : null),
+    hasHostedContent: () => !!(doc.walls.length || doc.doors.length),
+    getUi: () => ui,
+    subscribeUi: (f: () => void) => { uiSubs.add(f); return () => { uiSubs.delete(f); }; },
+    units: { isM, toDisp, fromDisp, fmt, fmtArea, areaDisp, areaFrom },
+  };
+}

@@ -2,7 +2,7 @@
 
 A lightweight, top-view floor plan tool for answering one question: **"Will my furniture actually fit and can I still walk around it?"**
 
-Enter an area, get a rough perimeter, shape it, add walls and doors, drop in furniture, and measure everything. It runs entirely in the browser: no build step, no server, no account, no dependencies. It was built for planning small homes and apartments (for example a Korean officetel studio) before buying furniture or committing to a layout.
+Enter an area, get a rough perimeter, shape it, add walls and doors, drop in furniture, and measure everything. It runs entirely in the browser: no server and no account. It was built for planning small homes and apartments (for example a Korean officetel studio) before buying furniture or committing to a layout.
 
 ![Sample layout](docs/sample-layout.png)
 
@@ -10,13 +10,22 @@ Enter an area, get a rough perimeter, shape it, add walls and doors, drop in fur
 
 ## Getting started
 
-Open `index.html` in a browser. That's it. (Or serve the folder, e.g. `python3 -m http.server`, and open <http://localhost:8000>.)
+```bash
+npm install
+npm run dev      # http://localhost:3000
+npm run build && npm start
+```
 
-Your work is autosaved in the browser (localStorage). Use **Export JSON** to keep a copy or share it.
+Built with Next.js (App Router), React, TypeScript and Tailwind CSS. Everything still runs in the browser: no server, no account.
 
-### Analytics & Speed Insights
+### Privacy & permissions
 
-Vercel Web Analytics and Speed Insights are loaded via a plain script tag in `index.html` (no build step). It only reports data when deployed on Vercel with Web Analytics enabled in the project settings.
+On first visit a popup asks what you allow:
+
+- **Save my plan on this device**: autosave to localStorage. If declined, nothing is written and your plan is lost on close unless you export it.
+- **Anonymous usage analytics**: Vercel Web Analytics and Speed Insights. They only load if you allow them (off by default under "Save my choices").
+
+Your choice is remembered, and can be changed or reviewed under **Settings → Privacy**. Use **Export JSON** to keep or share a copy.
 
 ## Features
 
@@ -42,6 +51,7 @@ Vercel Web Analytics and Speed Insights are loaded via a plain script tag in `in
 - A palette of ready-made shapes with a **preview on every card**: TV table, sofa, bed, desk, closet, small sofa, table (pill-shaped), toilet, washing machine, three kinds of divider (straight, rectangle, zig-zag), plus customisable **rectangle** and **L-shape** items.
 - Drag, **rotate** (handle, `R`, or snap to right angles), resize, rename, recolour and duplicate.
 - The custom rectangle has a handle on **each side**; the L-shape has a handle on **all six sides** with separate arm thicknesses and a mirror option.
+- Furniture **can't overlap**: dragging slides along other pieces, and rotating, resizing, duplicating or adding stops or finds a free spot instead. Touching is fine.
 - Items **stick flush to walls** (zero gap) when dragged near them. Hold `Alt` to place freely.
 
 ### Walkpaths heat map
@@ -50,6 +60,10 @@ Turn on **Walkpaths** to see where a person can walk comfortably, from green (sp
 - Bands are based on typical body width and circulation guidance: below 0.45 m a body doesn't fit; 0.45–0.60 m very tight; 0.60–0.75 m tight; 0.75–0.90 m passable; 0.90–1.20 m comfortable; 1.20 m and above spacious.
 - A **tolerance slider** makes the thresholds stricter or more lenient, and the legend shows the share of open floor in each band.
 - These are guidelines, not building-code checks. Door swings and chair pull-out space are not counted.
+
+### Selecting and moving
+- **Select tool** (`V`): click to select one item, wall or door. Drag on empty space to highlight everything inside a box (all furniture and rulers fully inside). Drag any highlighted piece to move the group (furniture still can't overlap unselected furniture), `Del` deletes them, `Esc` clears.
+- **Move tool** (`H`): drag anywhere to pan the canvas without touching the plan. `Space`+drag and the middle mouse button pan from any tool.
 
 ### Measuring
 - **Ruler tool** (`M`): click two points to drop a measurement with its distance labelled on the line. Rulers snap to corners, walls and edges, and can be moved, re-measured and deleted.
@@ -67,7 +81,7 @@ Turn on **Walkpaths** to see where a person can walk comfortably, from green (sp
 
 | Key | Action |
 |---|---|
-| `V` / `W` / `D` / `M` | Select / Wall / Door / Ruler tool |
+| `V` / `H` / `W` / `D` / `M` | Select / Move (pan) / Wall / Door / Ruler tool |
 | `Del` | Delete the selected element |
 | `R` (`Shift+R`) | Rotate the selected item 15° (the other way) |
 | `F` / `H` | Flip a selected door's swing / hinge |
@@ -80,14 +94,18 @@ Turn on **Walkpaths** to see where a person can walk comfortably, from green (sp
 ## Project layout
 
 ```
-index.html        page and sidebar
-style.css         styles
-js/geometry.js    pure geometry helpers (area, flip, door geometry, ...)
-js/state.js       document state, undo/redo, autosave, import/export
-js/render.js      builds the SVG for the plan
-js/walkpath.js    walkpath (clear-width) heat map calculation
-js/app.js         tools, interaction and the sidebar UI
-docs/             sample image
+src/app/                      Next.js app (layout, page, global styles)
+src/components/               React UI: side nav, panels, toolbar, consent/confirm dialogs
+src/components/panels/        Plan, Tools, Furniture, Walkpaths, Selected, Settings
+src/lib/planner/geometry.ts   pure geometry helpers (area, flip, door geometry, ...)
+src/lib/planner/state.ts      document state, undo/redo, autosave (consent-gated), import/export
+src/lib/planner/render.ts     builds the SVG for the plan
+src/lib/planner/walkpath.ts   walkpath (clear-width) heat map calculation
+src/lib/planner/editor.ts     canvas editor: tools, pointer/keyboard interaction, layout operations
+src/lib/consent.ts            stored privacy choices
+docs/                         sample image
 ```
+
+`editor.ts`, `geometry.ts`, `render.ts` and `walkpath.ts` were ported from the original vanilla-JS app and are still loosely typed (`@ts-nocheck`); the React layer is fully typed.
 
 Everything is stored in metres internally; the unit toggle only changes how values are displayed and entered.

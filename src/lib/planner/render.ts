@@ -1,6 +1,7 @@
+// @ts-nocheck
 /* Builds the SVG markup for the plan in world (meter) coordinates. */
-(function (g) {
-  const G = g.Geo;
+import { Geo as G } from './geometry';
+
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n = (v) => +v.toFixed(4);
 
@@ -12,6 +13,7 @@
     const s = o.s || 1;
     const ui = !!o.ui;
     const sel = o.sel || null;
+    const multi = new Set((o.multi || []).map((m) => m.k + ':' + m.id));
     const fmt = o.fmt || ((v) => v.toFixed(2));
     const P = doc.perimeter;
     const fs = 12 / s; // 12px text
@@ -98,7 +100,7 @@
 
     // Items
     for (const it of doc.items) {
-      const on = sel && sel.k === 'item' && sel.id === it.id;
+      const on = (sel && sel.k === 'item' && sel.id === it.id) || multi.has('item:' + it.id);
       const stroke = on ? '#2b7de9' : '#6b6b6b';
       h += `<g data-k="item" data-id="${it.id}" transform="translate(${n(it.x)} ${n(it.y)}) rotate(${n(it.rot)})" style="cursor:move">`;
       if (it.shape === 'toilet') { // top view: cistern at the back, seat + bowl in front
@@ -132,9 +134,14 @@
 
     // Rulers (measurements)
     for (const r of doc.rulers || []) {
-      const on = sel && sel.k === 'ruler' && sel.id === r.id;
+      const on = (sel && sel.k === 'ruler' && sel.id === r.id) || multi.has('ruler:' + r.id);
       h += rulerSvg(r.a, r.b, on ? '#2b7de9' : '#d6336c', fs, s, fmt);
       if (ui) h += `<line data-k="ruler" data-id="${r.id}" x1="${n(r.a.x)}" y1="${n(r.a.y)}" x2="${n(r.b.x)}" y2="${n(r.b.y)}" stroke="rgba(0,0,0,0)" stroke-width="${n(12 / s)}" pointer-events="stroke" style="cursor:move"/>`;
+    }
+
+    if (ui && o.marquee) {
+      const m = o.marquee;
+      h += `<rect x="${n(Math.min(m.a.x, m.b.x))}" y="${n(Math.min(m.a.y, m.b.y))}" width="${n(Math.abs(m.a.x - m.b.x))}" height="${n(Math.abs(m.a.y - m.b.y))}" fill="rgba(43,125,233,.10)" stroke="#2b7de9" stroke-width="1.2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
     }
 
     if (ui) {
@@ -231,5 +238,4 @@
     return `<text x="${n((a.x + b.x) / 2)}" y="${n((a.y + b.y) / 2 - 10 / s)}" font-size="${n(fs)}" text-anchor="middle" fill="#2b7de9" stroke="#fff" stroke-width="${n(3 / s)}" paint-order="stroke" font-family="system-ui,sans-serif" pointer-events="none">${esc(fmt(len))}</text>`;
   }
 
-  g.Render = { scene };
-})(window);
+export const Render = { scene };

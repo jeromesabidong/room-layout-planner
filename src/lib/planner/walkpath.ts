@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* Walkpath heat map: how much clear width does a walker have at each point of the floor?
  *
  * Model: clear width at a point = 2 x (distance to the nearest obstacle). A person walking
@@ -12,9 +13,8 @@
  *   0.90  comfortable single-person corridor (UN Enable low-traffic corridor >= 0.90 m)
  *   1.20  turn around / pass another person / wheelchair 180° turn
  * Works in the browser (window.Walk) and in node (module.exports). */
-(function (root) {
-  const W = {};
-  const G = typeof require !== 'undefined' && typeof module !== 'undefined' ? require('./geometry.js') : root.Geo;
+import { Geo as G } from './geometry';
+const W: any = {};
 
   // colour stops: [clear width, [r,g,b]]
   W.STOPS = [
@@ -177,8 +177,31 @@
     return { x: bb.minx, y: bb.miny, w: cols * cell, h: rows * cell, cols, rows, cell, cw };
   };
 
-  W.itemPolygon = (it) => worldPts(it).pts; // world-space footprint (for snapping)
+  W.itemPolygon = (it) => worldPts(it).pts;
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = W;
-  else root.Walk = W;
-})(typeof window !== 'undefined' ? window : this);
+  // Footprint as convex pieces in world space (for collision tests): an L becomes two rectangles,
+  // an open polyline (zig-zag) becomes one thin rectangle per segment.
+  W.itemParts = (it) => {
+    const wp = worldPts(it);
+    const P = wp.pts;
+    if (!wp.closed) {
+      const out = [];
+      for (let i = 0; i + 1 < P.length; i++) {
+        const a = P[i], b = P[i + 1];
+        const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const nx = (-(b.y - a.y) / L) * wp.half, ny = ((b.x - a.x) / L) * wp.half;
+        out.push([{ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, { x: b.x - nx, y: b.y - ny }, { x: a.x - nx, y: a.y - ny }]);
+      }
+      return out;
+    }
+    if (it.shape === 'L') {
+      const [p0, p1, p2, p3, p4, p5] = P;
+      // vertical arm p0-p1-q1-p5; horizontal bar q2-p3-p4-p5 (q2 = left end of the bar's top edge)
+      const q1 = { x: p1.x + (p5.x - p0.x), y: p1.y + (p5.y - p0.y) };
+      const q2 = { x: p0.x + (p2.x - p1.x), y: p0.y + (p2.y - p1.y) };
+      return [[p0, p1, q1, p5], [q2, p3, p4, p5]];
+    }
+    return [P];
+  }; // world-space footprint (for snapping)
+
+export const Walk = W;
