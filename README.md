@@ -4,9 +4,9 @@ A lightweight, top-view floor plan tool for answering one question: **"Will my f
 
 Enter an area, get a rough perimeter, shape it, add walls and doors, drop in furniture, and measure everything. It runs entirely in the browser: no server and no account. It was built for planning small homes and apartments (for example a Korean officetel studio) before buying furniture or committing to a layout.
 
-![Sample layout](docs/sample-layout.png)
+![Studio layout in the planner](docs/preview.png)
 
-*A studio layout with interior walls, doors, furniture, ruler measurements and the side panel.*
+*A 27 m² studio with a bathroom wall, doors, furniture, a rug, two ruler measurements, the furniture palette and the scale bar.*
 
 ## Getting started
 
@@ -48,7 +48,7 @@ Your choice is remembered, and can be changed or reviewed under **Settings → P
 - Slide a door along its wall, flip the **swing** (`F`) and **hinge** (`H`) or double-click to flip the swing. The wall is cut open where the door is, with the swing arc drawn.
 
 ### Furniture and items
-- A palette of ready-made shapes with a **preview on every card**: TV table, sofa, bed, desk, closet, small sofa, table (pill-shaped), toilet, washing machine, three kinds of divider (straight, rectangle, zig-zag), plus customisable **rectangle** and **L-shape** items.
+- A palette of ready-made shapes with a **preview on every card**: TV table, sofa, bed, desk, closet, small sofa, table (pill-shaped), toilet, washing machine, three kinds of divider (straight, rectangle, zig-zag), a **rug**, plus customisable **rectangle** and **L-shape** items.
 - Drag, **rotate** (handle, `R`, or snap to right angles), resize, rename, recolour and duplicate.
 - The custom rectangle has a handle on **each side**; the L-shape has a handle on **all six sides** with separate arm thicknesses and a mirror option.
 - A **rug** always sits under other furniture: it never triggers the overlap warning and isn't counted as an obstacle in the walkpath heat map.
@@ -57,13 +57,16 @@ Your choice is remembered, and can be changed or reviewed under **Settings → P
 
 ### Walkpaths heat map
 Turn on **Walkpaths** to see where a person can walk comfortably, from green (spacious) to red (tight) and grey (no-go).
+
+![Walkpaths heat map](docs/preview-walkpaths.png)
+
 - Clear width at each point = 2 × the distance to the nearest wall or furniture. Door openings count as gaps.
 - Bands are based on typical body width and circulation guidance: below 0.45 m a body doesn't fit; 0.45–0.60 m very tight; 0.60–0.75 m tight; 0.75–0.90 m passable; 0.90–1.20 m comfortable; 1.20 m and above spacious.
 - A **tolerance slider** makes the thresholds stricter or more lenient, and the legend shows the share of open floor in each band.
 - These are guidelines, not building-code checks. Door swings and chair pull-out space are not counted.
 
 ### Selecting and moving
-- **Select tool** (`V`): click to select one item, wall or door. Drag on empty space to highlight everything inside a box (all furniture and rulers fully inside). Drag any highlighted piece to move the group (furniture still can't overlap unselected furniture), `Del` deletes them, `Esc` clears.
+- **Select tool** (`V`): click to select one item, wall or door. Drag on empty space to highlight everything inside a box (all furniture and rulers fully inside). Drag any highlighted piece to move the group, `Del` deletes them, `Esc` clears.
 - **Move tool** (`H`): drag anywhere to pan the canvas without touching the plan. `Space`+drag and the middle mouse button pan from any tool.
 
 ### Measuring
@@ -76,7 +79,7 @@ Turn on **Walkpaths** to see where a person can walk comfortably, from green (sp
 - **Metric / imperial** toggle.
 - **Undo / redo**, autosave, and **JSON** import/export.
 - Export the plan as **SVG** or **PNG**.
-- Every sidebar section can be collapsed, and your choice is remembered.
+- A side navigation with Plan, Tools, Furniture, Walkpaths, Selected and Settings sections. Hide the whole sidebar with `[`; a scale bar follows your zoom.
 
 ## Keyboard shortcuts
 
@@ -91,6 +94,8 @@ Turn on **Walkpaths** to see where a person can walk comfortably, from green (sp
 | `Shift` (while drawing) | Straight walls and rulers |
 | `Alt` (while dragging) | Disable wall snapping / right-angle snapping |
 | `Esc` | Cancel the current action |
+| `?` | Show the shortcuts guide |
+| `[` | Show / hide the sidebar |
 
 ## Project layout
 
@@ -101,6 +106,7 @@ src/components/panels/        Plan, Tools, Furniture, Walkpaths, Selected, Setti
 src/lib/planner/geometry.ts   pure geometry helpers (area, flip, door geometry, ...)
 src/lib/planner/state.ts      document state, undo/redo, autosave (consent-gated), import/export
 src/lib/planner/render.ts     builds the SVG for the plan
+src/lib/planner/collision.ts   furniture overlap detection (drives the "!" warning)
 src/lib/planner/walkpath.ts   walkpath (clear-width) heat map calculation
 src/lib/planner/editor.ts     canvas editor: tools, pointer/keyboard interaction, layout operations
 src/lib/consent.ts            stored privacy choices
