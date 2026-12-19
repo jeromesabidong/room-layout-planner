@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #eef0ec;        /* drafting paper */
+  --color-panel: #fbfbf9;     /* sheet */
+  --color-hover: #e6eae5;
+  --color-line: #d3d9d3;      /* pencil line */
+  --color-edge: #a9b3ab;
+  --color-ink: #1d2b33;
+  --color-muted: #5e6b72;     /* graphite */
+  --color-accent: #0f6f8a;    /* the wall colour on the plan */
+  --color-accent-hover: #0b5b71;
+  --color-danger: #b23a2e;
+  --font-sans: var(--font-plex), system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html, body { height: 100%; margin: 0; }
+body { font-size: 13px; line-height: 1.45; color: var(--color-ink); background: var(--color-bg); font-variant-numeric: tabular-nums; }
+
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible { outline-offset: 0; border-color: var(--color-accent); }
+
+input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(--color-accent); }
+
+kbd {
+  font: inherit; font-size: 10px; font-weight: 500; line-height: 1; padding: 2px 4px 1px;
+  border: 1px solid var(--color-line); border-bottom-width: 2px; border-radius: 3px;
+  background: var(--color-panel); color: var(--color-muted);
+}
+
+/* canvas states, toggled by the editor */
+#canvas { touch-action: none; user-select: none; }
+#canvas text { font-family: var(--font-plex), system-ui, sans-serif; }
+#canvas.pan, #canvas.pan [data-k], #canvas.pan [data-k] * { cursor: grab !important; }
+#canvas.draw { cursor: crosshair; }
+#canvas.locked [data-k]:not([data-k^="ruler"]), #canvas.locked [data-k]:not([data-k^="ruler"]) * { pointer-events: none !important; cursor: default !important; }
+#canvas.locked [data-k="vertex"], #canvas.locked [data-k="pmid"], #canvas.locked [data-k="wmid"], #canvas.locked [data-k="pedge"], #canvas.locked [data-k="wallend"], #canvas.locked [data-k="handle"] { display: none; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

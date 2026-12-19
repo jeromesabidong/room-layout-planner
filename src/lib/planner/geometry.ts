@@ -1,6 +1,6 @@
+// @ts-nocheck
 /* Pure geometry helpers. All units are meters. Works in browser (window.Geo) and node (module.exports). */
-(function (root) {
-  const G = {};
+const G: any = {};
 
   G.dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -115,6 +115,4 @@
     };
   };
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = G;
-  else root.Geo = G;
-})(typeof window !== 'undefined' ? window : this);
+export const Geo = G;
