@@ -444,7 +444,7 @@ export function createEditor(svg: SVGSVGElement) {
     if (showFine) h += gr('gf');
     if (showMinor) h += gr('gm');
     h += gr('gM');
-    h += Render.scene(doc, { s: view.s, ui: true, sel, multi, marquee, fmt, fmtArea, preview, rpreview, heat: heatData() });
+    h += Render.scene(doc, { s: view.s, ui: true, sel, multi, marquee, overlapping: overlappingIds(), fmt, fmtArea, preview, rpreview, heat: heatData() });
     h += '</g>';
     svg.innerHTML = h;
     svg.classList.toggle('draw', tool !== 'select' && tool !== 'move');
@@ -460,16 +460,6 @@ export function createEditor(svg: SVGSVGElement) {
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => { if (status === msg) { status = ''; syncUi(); } }, 2000);
   }
-  const BLOCKED = "Blocked: furniture can't overlap";
-  // Run an edit on `it`; undo it if it would make the item overlap something new.
-  function guardEdit(it, edit) {
-    const before = { ...it };
-    edit();
-    if (Collide.noNewOverlap(it, before, doc.items)) return true;
-    Object.assign(it, before);
-    return false;
-  }
-
   function finishMarquee(m) {
     const x0 = Math.min(m.a.x, m.b.x), x1 = Math.max(m.a.x, m.b.x), y0 = Math.min(m.a.y, m.b.y), y1 = Math.max(m.a.y, m.b.y);
     const inside = (q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1;
@@ -480,14 +470,12 @@ export function createEditor(svg: SVGSVGElement) {
     notice(picked.length ? `${picked.length} selected` : 'Nothing inside the box');
   }
 
-  // Move every area-selected item/ruler together; furniture slides around unselected furniture instead of overlapping it.
+  // Move every area-selected item/ruler together.
   function moveGroup(d, p) {
     const st = prefs.snap || 0;
     let dx = p.x - d.p0.x, dy = p.y - d.p0.y;
     if (st) { dx = Math.round(dx / st) * st; dy = Math.round(dy / st) * st; }
-    const ids = new Set(d.items.map((o) => o.id));
     const moved = d.items.map((o) => doc.items.find((x) => x.id === o.id));
-    const others = doc.items.filter((x) => !ids.has(x.id));
     const apply = (ax, ay) => {
       d.items.forEach((o, i) => { moved[i].x = o.x + ax; moved[i].y = o.y + ay; });
       d.rulers.forEach((o) => {
@@ -495,22 +483,19 @@ export function createEditor(svg: SVGSVGElement) {
         r.a = { x: o.a.x + ax, y: o.a.y + ay }; r.b = { x: o.b.x + ax, y: o.b.y + ay };
       });
     };
-    const free = () => moved.every((it) => !Collide.overlaps(it, others));
-    let cx = d.ax, cy = d.ay;
-    const n = Math.min(400, Math.ceil(Math.hypot(dx - cx, dy - cy) / 0.04) + 2);
-    for (let i = 0; i < n; i++) {
-      const rx = dx - cx, ry = dy - cy, dist = Math.hypot(rx, ry);
-      if (dist < 1e-6) break;
-      const m = Math.min(0.04, dist) / dist, sx = rx * m, sy = ry * m;
-      let ok = false;
-      for (const [tx, ty] of [[sx, sy], [sx, 0], [0, sy]]) {
-        apply(cx + tx, cy + ty);
-        if (free()) { cx += tx; cy += ty; ok = true; break; }
-      }
-      if (!ok) break;
-    }
+    const cx = dx, cy = dy;
     d.ax = cx; d.ay = cy;
     apply(cx, cy);
+  }
+
+  // Furniture that overlaps something else: drawn disabled with a "!" so it gets rearranged.
+  function overlappingIds() {
+    const out = new Set<string>();
+    const its = doc.items;
+    for (let i = 0; i < its.length; i++) for (let j = i + 1; j < its.length; j++) {
+      if (Collide.mtv(its[i], its[j])) { out.add(its[i].id); out.add(its[j].id); }
+    }
+    return [...out];
   }
 
   function setStatus(text: string) { if (!measure) { status = text; syncUi(); } }
@@ -655,8 +640,6 @@ export function createEditor(svg: SVGSVGElement) {
     }
     if (drag.type === 'marquee') { marquee = { a: drag.a, b: p }; draw(); return; }
     if (!drag.cp) { State.checkpoint(); drag.cp = true; }
-    const guarded = ['rotate', 'ledge', 'resize'].includes(drag.type) ? doc.items.find((x) => x.id === drag.id) : null;
-    const guardBefore = guarded ? { ...guarded } : null;
     const q = snapPoint(p, null, false);
     if (drag.type === 'group') {
       moveGroup(drag, p);
@@ -700,12 +683,8 @@ export function createEditor(svg: SVGSVGElement) {
       const st = prefs.snap || 0;
       let x = p.x - drag.dx, y = p.y - drag.dy;
       if (st) { x = Math.round(x / st) * st; y = Math.round(y / st) * st; }
-      const px = it.x, py = it.y;
       it.x = x; it.y = y;
       if (!e.altKey) snapItemToWalls(it); // hold Alt to place freely
-      const tx = it.x, ty = it.y;
-      it.x = px; it.y = py;
-      Collide.moveToward(it, tx, ty, doc.items); // slides along other furniture instead of overlapping
     } else if (drag.type === 'rotate') {
       const it = doc.items.find((x) => x.id === drag.id);
       let a = (Math.atan2(p.y - it.y, p.x - it.x) * 180) / Math.PI + 90;
@@ -756,7 +735,6 @@ export function createEditor(svg: SVGSVGElement) {
       it.y += cx * s2 + cy * c2;
       it.w = nw; it.h = nh;
     }
-    if (guarded && !Collide.noNewOverlap(guarded, guardBefore, doc.items)) Object.assign(guarded, guardBefore); // stop at the obstacle
     State.notify();
   });
 
@@ -853,7 +831,7 @@ export function createEditor(svg: SVGSVGElement) {
     if (e.key.toLowerCase() === 'r' && sel && sel.k === 'item') {
       const it = getSel();
       State.checkpoint();
-      if (!guardEdit(it, () => { it.rot = (it.rot + (e.shiftKey ? -15 : 15) + 360) % 360; })) notice(BLOCKED);
+      it.rot = (it.rot + (e.shiftKey ? -15 : 15) + 360) % 360;
       State.notify();
       return;
     }
@@ -932,7 +910,7 @@ export function createEditor(svg: SVGSVGElement) {
     const o = getSel();
     if (!o) return;
     State.checkpoint();
-    const apply = () => {
+    {
     if (f === 'label') o.label = v;
     else if (f === 'color') o.color = v;
     else if (f === 'rot') o.rot = ((parseFloat(v) || 0) % 360 + 360) % 360;
@@ -945,8 +923,7 @@ export function createEditor(svg: SVGSVGElement) {
         if (seg) o.t = Geo.clampDoorT(o.t, o.w, Geo.dist(seg.a, seg.b));
       }
     }
-    };
-    if (sel.k === 'item') { if (!guardEdit(o, apply)) notice(BLOCKED); } else apply();
+    }
     State.notify();
   }
   function action(a: string) {
@@ -955,8 +932,8 @@ export function createEditor(svg: SVGSVGElement) {
     if (a === 'del') { deleteSel(); return; }
     if (a === 'dup') { duplicateSel(); return; }
     State.checkpoint();
-    if (a === 'rot' && !guardEdit(o, () => { o.rot = (o.rot + 90) % 360; })) notice(BLOCKED);
-    if (a === 'mirror' && !guardEdit(o, () => { o.mirror = !o.mirror; })) notice(BLOCKED);
+    if (a === 'rot') o.rot = (o.rot + 90) % 360;
+    if (a === 'mirror') o.mirror = !o.mirror;
     if (a === 'swing') o.swing = -o.swing;
     if (a === 'hinge') o.hinge = o.hinge ? 0 : 1;
     State.notify();
@@ -1038,6 +1015,7 @@ export function createEditor(svg: SVGSVGElement) {
     init, destroy, draw, fit, setTool, setMeasure, flip, generate, addItem, deleteSel, duplicateSel,
     dimChange, setTotalArea, clearAll, setField, action, exportJson, exportSvg, exportPng, importJson,
     getSel: () => getSel() as SelObj | null,
+    isOverlapping: (id: string) => overlappingIds().includes(id),
     heatStats: () => (heatCache.v ? heatCache.v.stats : null),
     hasHostedContent: () => !!(doc.walls.length || doc.doors.length),
     getUi: () => ui,

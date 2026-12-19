@@ -1,5 +1,5 @@
-/* Furniture-vs-furniture collision: SAT on convex pieces, push-out, and swept movement.
- * Touching is allowed (items may sit flush); only real penetration counts. */
+/* Furniture-vs-furniture overlap detection (SAT on convex pieces).
+ * Touching is not an overlap (items may sit flush); only real penetration counts. */
 import { Walk } from './walkpath';
 import type { Item, Pt } from './types';
 
@@ -33,6 +33,7 @@ function mtvPolys(A: Poly, B: Poly): Pt | null {
 
 /** Smallest translation that moves `a` out of `b`, or null if they don't overlap. */
 export function mtv(a: Item, b: Item): Pt | null {
+  if (a.shape === 'rug' || b.shape === 'rug') return null; // rugs go under furniture on purpose
   const dx = a.x - b.x, dy = a.y - b.y, ra = Math.hypot(a.w, a.h), rb = Math.hypot(b.w, b.h);
   if (Math.hypot(dx, dy) > (ra + rb) / 2 + 0.1) return null; // far apart
   let best: Pt | null = null;
@@ -47,41 +48,6 @@ export const overlapIds = (it: Item, items: Item[]): Set<string> =>
   new Set(items.filter((o) => o.id !== it.id && mtv(it, o)).map((o) => o.id));
 
 export const overlaps = (it: Item, items: Item[]) => overlapIds(it, items).size > 0;
-
-/** True when `it` (after an edit) overlaps nothing it wasn't already overlapping in its `before` state. */
-export function noNewOverlap(it: Item, before: Item, items: Item[]): boolean {
-  const prev = overlapIds(before, items);
-  for (const id of overlapIds(it, items)) if (!prev.has(id)) return false;
-  return true;
-}
-
-/** Push `it` out of every other item. Returns false if it couldn't be fully separated. */
-export function pushOut(it: Item, items: Item[]): boolean {
-  for (let k = 0; k < 12; k++) {
-    let moved = false;
-    for (const o of items) {
-      if (o.id === it.id) continue;
-      const m = mtv(it, o);
-      if (m) { it.x += m.x; it.y += m.y; moved = true; }
-    }
-    if (!moved) return true;
-  }
-  return !overlaps(it, items);
-}
-
-/** Move toward (tx,ty) in small steps, sliding along whatever is in the way; never tunnels through. */
-export function moveToward(it: Item, tx: number, ty: number, items: Item[], step = 0.04) {
-  const maxSteps = Math.min(400, Math.ceil(Math.hypot(tx - it.x, ty - it.y) / step) + 4);
-  for (let i = 0; i < maxSteps; i++) {
-    const rx = tx - it.x, ry = ty - it.y, d = Math.hypot(rx, ry);
-    if (d < 1e-6) break;
-    const m = Math.min(step, d) / d; // fixed-length step, so a blocked item can never leap over an obstacle
-    const bx = it.x, by = it.y;
-    it.x += rx * m; it.y += ry * m;
-    if (!pushOut(it, items)) { it.x = bx; it.y = by; break; }
-    if (Math.hypot(it.x - bx, it.y - by) < 1e-6) break; // fully blocked
-  }
-}
 
 /** Find the nearest free spot around the item's current position (spiral search). */
 export function placeFree(it: Item, items: Item[]) {

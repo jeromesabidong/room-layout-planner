@@ -142,6 +142,7 @@ const W: any = {};
     }
     const polys = [];
     for (const it of doc.items) {
+      if (it.shape === 'rug') continue; // flat: you can walk over it
       const wp = worldPts(it);
       if (wp.closed) {
         polys.push(wp.pts);

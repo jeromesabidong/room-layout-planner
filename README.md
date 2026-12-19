@@ -51,7 +51,8 @@ Your choice is remembered, and can be changed or reviewed under **Settings → P
 - A palette of ready-made shapes with a **preview on every card**: TV table, sofa, bed, desk, closet, small sofa, table (pill-shaped), toilet, washing machine, three kinds of divider (straight, rectangle, zig-zag), plus customisable **rectangle** and **L-shape** items.
 - Drag, **rotate** (handle, `R`, or snap to right angles), resize, rename, recolour and duplicate.
 - The custom rectangle has a handle on **each side**; the L-shape has a handle on **all six sides** with separate arm thicknesses and a mirror option.
-- Furniture **can't overlap**: dragging slides along other pieces, and rotating, resizing, duplicating or adding stops or finds a free spot instead. Touching is fine.
+- A **rug** always sits under other furniture: it never triggers the overlap warning and isn't counted as an obstacle in the walkpath heat map.
+- Furniture that **overlaps** another piece turns grey with a red **!** badge, so you know it needs rearranging. Touching edges don't count.
 - Items **stick flush to walls** (zero gap) when dragged near them. Hold `Alt` to place freely.
 
 ### Walkpaths heat map

@@ -15,6 +15,7 @@ export const CATALOG: CatalogEntry[] = [
   { name: 'Divider (straight)', w: 1.06, h: 0.04, color: '#6f7f8a' },
   { name: 'Divider (rectangle)', w: 1.06, h: 0.4, color: '#cfd8dc' },
   { name: 'Divider (zig-zag)', w: 1.06, h: 0.12, shape: 'zigzag', color: '#6f7f8a' },
+  { name: 'Rug', w: 2.0, h: 1.4, shape: 'rug', color: '#b9c9bd' },
   { name: 'Rectangle (custom)', w: 1.2, h: 0.8, shape: 'box', color: '#e6e0d4' },
   { name: 'L-shape (custom)', w: 1.8, h: 1.4, shape: 'L', arm: 0.6, arm2: 0.6, color: '#d8cfe6' },
 ];

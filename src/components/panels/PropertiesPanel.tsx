@@ -36,6 +36,11 @@ function Body() {
         </>
       ) : !o || !ui.sel ? <Hint>Click an item, wall or door to edit it, or drag a box on the plan to select several.</Hint> : ui.sel.k === "item" ? (
         <>
+          {ed.isOverlapping(o.id) && (
+            <p role="alert" className="mb-3 flex gap-2 rounded border border-danger/30 bg-danger/5 p-2 text-xs text-danger">
+              <b aria-hidden>!</b>This item overlaps another one. Move or resize it so they no longer overlap.
+            </p>
+          )}
           <Row><Field label="Label"><CommitInput type="text" value={o.label || ""} onCommit={(v) => ed.setField("label", v)} /></Field></Row>
           <Row>{num("Width", "w", n(o.w))}{num("Depth", "h", n(o.h))}</Row>
           {o.shape === "L" && (

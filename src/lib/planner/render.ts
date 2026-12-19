@@ -1,6 +1,7 @@
 // @ts-nocheck
 /* Builds the SVG markup for the plan in world (meter) coordinates. */
 import { Geo as G } from './geometry';
+import { Walk } from './walkpath';
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n = (v) => +v.toFixed(4);
@@ -13,6 +14,7 @@ import { Geo as G } from './geometry';
     const s = o.s || 1;
     const ui = !!o.ui;
     const sel = o.sel || null;
+    const overlapping = new Set(o.overlapping || []);
     const multi = new Set((o.multi || []).map((m) => m.k + ':' + m.id));
     const fmt = o.fmt || ((v) => v.toFixed(2));
     const P = doc.perimeter;
@@ -99,37 +101,52 @@ import { Geo as G } from './geometry';
     }
 
     // Items
-    for (const it of doc.items) {
+    // rugs are drawn first so every other piece of furniture sits on top of them
+    const ordered = [...doc.items].sort((p, q) => (q.shape === 'rug' ? 1 : 0) - (p.shape === 'rug' ? 1 : 0));
+    for (const it of ordered) {
       const on = (sel && sel.k === 'item' && sel.id === it.id) || multi.has('item:' + it.id);
-      const stroke = on ? '#2b7de9' : '#6b6b6b';
+      const over = overlapping.has(it.id); // overlaps another item: shown disabled, with a warning badge
+      const col = over ? '#d9dcdd' : it.color;
+      const stroke = on ? '#2b7de9' : over ? '#8f979c' : '#6b6b6b';
+      const dash = over && !on ? ' stroke-dasharray="5 3"' : '';
       h += `<g data-k="item" data-id="${it.id}" transform="translate(${n(it.x)} ${n(it.y)}) rotate(${n(it.rot)})" style="cursor:move">`;
       if (it.shape === 'toilet') { // top view: cistern at the back, seat + bowl in front
         const x0 = -it.w / 2, y0 = -it.h / 2, y1 = it.h / 2;
         const th = it.h * 0.28, bh = it.h - th + it.h * 0.04, sw = on ? 2 : 1.2;
         const ec = y1 - bh / 2;
-        h += `<ellipse cx="0" cy="${n(ec)}" rx="${n(it.w * 0.5)}" ry="${n(bh / 2)}" fill="${esc(it.color)}" fill-opacity=".92" stroke="${stroke}" stroke-width="${sw}" vector-effect="non-scaling-stroke"/>`;
-        h += `<ellipse cx="0" cy="${n(ec + it.h * 0.02)}" rx="${n(it.w * 0.33)}" ry="${n(bh * 0.36)}" fill="#fff" fill-opacity=".75" stroke="${stroke}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
-        h += `<rect x="${n(x0)}" y="${n(y0)}" width="${n(it.w)}" height="${n(th)}" rx="0.03" fill="${esc(it.color)}" fill-opacity=".92" stroke="${stroke}" stroke-width="${sw}" vector-effect="non-scaling-stroke"/>`;
+        h += `<ellipse cx="0" cy="${n(ec)}" rx="${n(it.w * 0.5)}" ry="${n(bh / 2)}" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.92'}" stroke="${stroke}"${dash} stroke-width="${sw}" vector-effect="non-scaling-stroke"/>`;
+        h += `<ellipse cx="0" cy="${n(ec + it.h * 0.02)}" rx="${n(it.w * 0.33)}" ry="${n(bh * 0.36)}" fill="#fff" fill-opacity=".75" stroke="${stroke}"${dash} stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+        h += `<rect x="${n(x0)}" y="${n(y0)}" width="${n(it.w)}" height="${n(th)}" rx="0.03" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.92'}" stroke="${stroke}"${dash} stroke-width="${sw}" vector-effect="non-scaling-stroke"/>`;
       } else if (it.shape === 'zigzag') {
         const pn = 4, pts = [];
         for (let k = 0; k <= pn; k++) pts.push(`${n(-it.w / 2 + (it.w * k) / pn)},${n(k % 2 ? it.h / 2 : -it.h / 2)}`);
         h += `<rect x="${n(-it.w / 2)}" y="${n(-it.h / 2)}" width="${n(it.w)}" height="${n(it.h)}" fill="rgba(0,0,0,0)" pointer-events="all"/>`;
-        h += `<polyline points="${pts.join(' ')}" fill="none" stroke="${on ? '#2b7de9' : esc(it.color)}" stroke-width="0.04" stroke-linejoin="miter" stroke-linecap="square"/>`;
+        h += `<polyline points="${pts.join(' ')}" fill="none" stroke="${on ? '#2b7de9' : esc(col)}" stroke-width="0.04" stroke-linejoin="miter" stroke-linecap="square"/>`;
       } else if (it.shape === 'L') {
         const { a, b, x0, y0, x1, y1 } = lGeom(it);
         const pts = [[x0, y0], [x0 + a, y0], [x0 + a, y1 - b], [x1, y1 - b], [x1, y1], [x0, y1]];
-        h += `<polygon transform="scale(${it.mirror ? -1 : 1} 1)" points="${pts.map((q) => `${n(q[0])},${n(q[1])}`).join(' ')}" fill="${esc(it.color)}" fill-opacity=".92" stroke="${stroke}" stroke-width="${on ? 2 : 1.2}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+        h += `<polygon transform="scale(${it.mirror ? -1 : 1} 1)" points="${pts.map((q) => `${n(q[0])},${n(q[1])}`).join(' ')}" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.92'}" stroke="${stroke}"${dash} stroke-width="${on ? 2 : 1.2}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+      } else if (it.shape === 'rug') {
+        h += `<rect x="${n(-it.w / 2)}" y="${n(-it.h / 2)}" width="${n(it.w)}" height="${n(it.h)}" rx="0.04" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.85'}" stroke="${stroke}"${dash} stroke-width="${on ? 2 : 1.2}" vector-effect="non-scaling-stroke"/>`;
+        const m = Math.min(0.12, Math.min(it.w, it.h) / 6);
+        h += `<rect x="${n(-it.w / 2 + m)}" y="${n(-it.h / 2 + m)}" width="${n(Math.max(0.01, it.w - 2 * m))}" height="${n(Math.max(0.01, it.h - 2 * m))}" rx="0.02" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.2" stroke-dasharray="5 3" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
       } else if (it.shape === 'circle') {
-        h += `<ellipse rx="${n(it.w / 2)}" ry="${n(it.h / 2)}" fill="${esc(it.color)}" fill-opacity=".92" stroke="${stroke}" stroke-width="${on ? 2 : 1.2}" vector-effect="non-scaling-stroke"/>`;
+        h += `<ellipse rx="${n(it.w / 2)}" ry="${n(it.h / 2)}" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.92'}" stroke="${stroke}"${dash} stroke-width="${on ? 2 : 1.2}" vector-effect="non-scaling-stroke"/>`;
       } else {
         const rx = it.shape === 'pill' ? Math.min(it.w, it.h) / 2 : 0.03;
-        h += `<rect x="${n(-it.w / 2)}" y="${n(-it.h / 2)}" width="${n(it.w)}" height="${n(it.h)}" rx="${n(rx)}" fill="${esc(it.color)}" fill-opacity=".92" stroke="${stroke}" stroke-width="${on ? 2 : 1.2}" vector-effect="non-scaling-stroke"/>`;
+        h += `<rect x="${n(-it.w / 2)}" y="${n(-it.h / 2)}" width="${n(it.w)}" height="${n(it.h)}" rx="${n(rx)}" fill="${esc(col)}" fill-opacity="${over ? '.6' : '.92'}" stroke="${stroke}"${dash} stroke-width="${on ? 2 : 1.2}" vector-effect="non-scaling-stroke"/>`;
       }
       if (Math.min(it.w, it.h) * s < 12 && it.shape !== 'zigzag') h += `<rect x="${n(-it.w / 2)}" y="${n(-Math.max(it.h, 12 / s) / 2)}" width="${n(it.w)}" height="${n(Math.max(it.h, 12 / s))}" fill="rgba(0,0,0,0)" pointer-events="all"/>`;
       if (it.label) {
-        h += `<text transform="rotate(${n(-it.rot)})" font-size="${n(Math.min(fs, Math.max(it.w, it.h) / 4))}" text-anchor="middle" dominant-baseline="middle" fill="#333" font-family="system-ui,sans-serif" pointer-events="none">${esc(it.label)}</text>`;
+        h += `<text transform="rotate(${n(-it.rot)})" font-size="${n(Math.min(fs, Math.max(it.w, it.h) / 4))}" text-anchor="middle" dominant-baseline="middle" fill="${over ? '#7b8388' : '#333'}" font-family="system-ui,sans-serif" pointer-events="none">${esc(it.label)}</text>`;
       }
       h += '</g>';
+      if (over && ui) { // "!" badge at the top-right corner of the item's footprint, constant size on screen
+        const pts = Walk.itemParts(it).flat();
+        const bx = Math.max(...pts.map((q) => q.x)), by = Math.min(...pts.map((q) => q.y)), r = 8 / s;
+        h += `<g pointer-events="none"><circle cx="${n(bx)}" cy="${n(by)}" r="${n(r)}" fill="#b23a2e" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`
+          + `<text x="${n(bx)}" y="${n(by)}" font-size="${n(12 / s)}" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#fff" font-family="system-ui,sans-serif">!</text></g>`;
+      }
     }
 
     // Rulers (measurements)
